@@ -12,12 +12,15 @@ changed locations.
 
 ## Which CPOs you see
 
-You work one pricing mode with NetworkCore, public price or wholesale, and you
-only see the CPOs you can buy from: the ones that offer your mode, or the ones
-you have a direct agreement with. A CPO you can't buy from does not exist for
-you: its locations, charge points and tariffs are not in `/locations`,
-`/availability` or `/tariffs`, a request about it by ID (location, tariff,
-quote or session start) answers `404`, and you get no webhooks about it.
+You see the locations of every CPO in a country where NetworkCore settles
+payments (today Mexico), whether or not you can buy from it yet. Reading needs
+no agreement: `can_start_sessions` tells you whether you can start a session
+there. It is `false` when you have no terms with that CPO yet, or the CPO doesn't
+offer your pricing mode, and then `POST /sessions` answers `422 NO_AGREEMENT`.
+
+You don't see a site the CPO keeps private, one with no charge point in
+service, a CPO or site blocked for you, or a CPO NetworkCore keeps out of the
+network. A request about one of them by ID answers `404`.
 
 ## List locations
 
@@ -31,8 +34,17 @@ X-Request-ID: bf92c8d4-7f83-4c5e-c091-5c0e3f6e7e84
 |---|---|---|---|
 | `limit` | integer | 50 | Page size (max 1000) |
 | `offset` | integer | 0 | Number of records to skip |
-| `updated_since` | ISO 8601 | — | Only locations updated after this timestamp |
-| `country` | string | — | Filter by country (ISO 3166-1 alpha-2, e.g. `MX`) |
+| `updated_since` | ISO 8601 | — | Only locations whose `last_updated` is after this timestamp |
+| `country` | string | — | ISO 3166-1 alpha-2 or alpha-3, e.g. `MX` or `MEX` |
+| `lat`, `lng`, `radius_km` | number | — | Only locations within `radius_km` of the point, nearest first. Send all three |
+| `bbox` | string | — | `min_lng,min_lat,max_lng,max_lat`; a `min_lng` above `max_lng` crosses the antimeridian |
+| `connector` | string | — | Only locations with a charge point that has this connector, e.g. `CCS2` |
+| `min_power_kw` | number | — | Only locations with a charge point that has a connector of at least this power |
+| `available_only` | boolean | `false` | Only locations with a charge point whose status is `AVAILABLE` |
+
+`connector`, `min_power_kw` and `available_only` must all hold on the same
+charge point. Without `lat`/`lng`, results are sorted by location `id`. An
+invalid parameter answers `422 INVALID_PARAMETER`.
 
 **Response** — `HTTP 200`:
 
@@ -40,31 +52,40 @@ X-Request-ID: bf92c8d4-7f83-4c5e-c091-5c0e3f6e7e84
 {
   "data": [
     {
-      "id":            "LOC001",
-      "name":          "Example CPO Site #1",
-      "address":       "Av. Example 123",
-      "city":          "Mexico City",
-      "postal_code":   "06600",
-      "country":       "MX",
-      "coordinates":   { "latitude": 19.4326, "longitude": -99.1900 },
+      "id": "LOC001",
+      "name": "Example CPO Site #1",
       "charging_partner": { "id": "MX*EXA", "name": "Example CPO" },
-      "open_hours":    null,
-      "last_updated":  "2026-04-29T12:00:00Z",
+      "address": "Av. Example 123, Mexico City",
+      "coordinates": { "lat": 19.4326, "lng": -99.19 },
+      "country": "MX",
+      "time_zone": "America/Mexico_City",
+      "opening_times": {
+        "twentyfourseven": false,
+        "regular_hours": [
+          { "weekday": 1, "period_begin": "07:00", "period_end": "22:00" },
+          { "weekday": 6, "period_begin": "09:00", "period_end": "14:00" }
+        ],
+        "exceptional_openings": [],
+        "exceptional_closings": [
+          { "period_begin": "2026-12-24T06:00:00Z", "period_end": "2026-12-26T06:00:00Z" }
+        ]
+      },
+      "charging_when_closed": true,
+      "can_start_sessions": true,
+      "payment_url": null,
       "charge_points": [
         {
-          "id":     "LOC001-CP-1",
+          "id": "EVSE-1",
+          "evse_id": "MX*EXA*E0142A",
+          "physical_reference": "A2",
           "status": "AVAILABLE",
+          "payment_url": null,
           "connectors": [
-            {
-              "id":        "1",
-              "standard":  "CCS2",
-              "power_kw":  50,
-              "format":    "CABLE",
-              "tariff_id": "TARIFF-DEFAULT"
-            }
+            { "id": "1", "standard": "CCS2", "power_kw": 50, "tariff_id": "TARIFF-DEFAULT" }
           ]
         }
-      ]
+      ],
+      "last_updated": "2026-04-29T12:00:00Z"
     }
   ],
   "total_count": 142,
@@ -81,39 +102,9 @@ Authorization: Bearer <your_dp_api_key>
 X-Request-ID: c1a4b2d5-9184-4e7f-b2c3-7d2e5a81a0ab
 ```
 
-Returns the same location object, unwrapped:
-
-```json
-{
-  "data": {
-    "id":            "LOC001",
-    "name":          "Example CPO Site #1",
-    "address":       "Av. Example 123",
-    "city":          "Mexico City",
-    "postal_code":   "06600",
-    "country":       "MX",
-    "coordinates":   { "latitude": 19.4326, "longitude": -99.1900 },
-    "charging_partner": { "id": "MX*EXA", "name": "Example CPO" },
-    "open_hours":    null,
-    "last_updated":  "2026-04-29T12:00:00Z",
-    "charge_points": [
-      {
-        "id":     "LOC001-CP-1",
-        "status": "AVAILABLE",
-        "connectors": [
-          {
-            "id":        "1",
-            "standard":  "CCS2",
-            "power_kw":  50,
-            "format":    "CABLE",
-            "tariff_id": "TARIFF-DEFAULT"
-          }
-        ]
-      }
-    ]
-  }
-}
-```
+Returns the same location object under `data`. It answers `404
+LOCATION_NOT_FOUND` for a location you can't see, and `409 AMBIGUOUS_LOCATION`
+when two CPOs use the same location ID.
 
 ## Sync strategy
 
@@ -122,38 +113,59 @@ Returns the same location object, unwrapped:
 3. **Weekly safety net** — do a full pull (no `updated_since`) once a week to catch any missed updates
 
 Store the `last_updated` timestamp from each sync run so your next incremental
-call picks up from where you left off.
+call picks up from where you left off. `last_updated` also moves when your terms
+with that CPO start, change or end, so `updated_since` returns the location
+again then. Webhooks (`location.updated`, `evse.status_changed`) tell you about
+changes without polling.
 
 ## Location schema
 
 | Field | Type | Description |
 |---|---|---|
-| `id` | string | Unique location identifier |
-| `name` | string | Human-readable station name |
-| `address` | string | Street address |
-| `city` | string | City |
-| `postal_code` | string | Postal / ZIP code |
-| `country` | string | ISO 3166-1 alpha-2 country code |
-| `coordinates` | object | `{ latitude, longitude }` (decimal degrees) |
+| `id` | string | The CPO's location ID |
+| `name` | string &#124; null | Station name |
 | `charging_partner` | object | The CPO operating this location: `{ id, name }`. `id` is its OCPI `country_code*party_id` (e.g. `MX*EXA`), `null` if unknown |
-| `open_hours` | string &#124; null | Opening hours description; `null` means 24/7 |
-| `last_updated` | ISO 8601 | When the location was last modified |
-| `charge_points` | array | List of charge points at this location |
+| `address` | string &#124; null | Street address and city |
+| `coordinates` | object &#124; null | `{ lat, lng }` in decimal degrees |
+| `country` | string &#124; null | ISO 3166-1 alpha-2 country code |
+| `time_zone` | string | IANA time zone of the site, e.g. `America/Mexico_City` |
+| `opening_times` | object &#124; null | When the chargers can be accessed for charging, as the CPO sends them (see [Opening hours](#opening-hours)). `null` when the CPO sends none |
+| `charging_when_closed` | boolean | Whether a car keeps charging after closing time. `true` when the CPO doesn't say |
+| `can_start_sessions` | boolean | Whether you can start a session here now. `false`: no terms with this CPO yet, or it doesn't offer your pricing mode |
+| `payment_url` | string &#124; null | Pay-per-use page with all the location's chargers, where one exists |
+| `charge_points` | array | The location's charge points in service |
+| `last_updated` | ISO 8601 | When the location, or your terms with its CPO, last changed |
+
+## Opening hours
+
+`opening_times` follows the OCPI 2.2.1 `Hours` object:
+
+| Field | Type | Description |
+|---|---|---|
+| `twentyfourseven` | boolean | `true`: open 24 hours a day, 7 days a week, apart from the exceptions |
+| `regular_hours` | array | When `twentyfourseven` is `false`: `{ weekday, period_begin, period_end }`, `weekday` from 1 (Monday) to 7 (Sunday), times `HH:MM` in the location's `time_zone`. A day without an entry is closed |
+| `exceptional_openings` | array | Extra openings on given dates: `{ period_begin, period_end }`, ISO 8601 in UTC |
+| `exceptional_closings` | array | Closings on given dates, same shape; they override the regular hours. `period_end` is exclusive |
+
+The hours are information for your drivers: a session can still start outside
+them. When the CPO changes them you get a `location.updated` webhook.
 
 ## Charge point schema
 
 | Field | Type | Description |
 |---|---|---|
-| `id` | string | Unique charge point identifier within the location |
-| `status` | string | `AVAILABLE` &#124; `OCCUPIED` &#124; `OUT_OF_SERVICE` &#124; `UNKNOWN` |
-| `connectors` | array | List of connectors on this charge point |
+| `id` | string | The charge point's ID within the location (OCPI EVSE `uid`); use it to start a session |
+| `evse_id` | string &#124; null | Readable charger ID, e.g. `MX*EXA*E0142A` |
+| `physical_reference` | string &#124; null | Name or number printed on the charger, e.g. `A2` |
+| `status` | string | `AVAILABLE` &#124; `BLOCKED` &#124; `CHARGING` &#124; `INOPERATIVE` &#124; `OUTOFORDER` &#124; `PLANNED` &#124; `RESERVED` &#124; `UNKNOWN` |
+| `payment_url` | string &#124; null | Pay-per-use page for this charge point, where one exists |
+| `connectors` | array | The charge point's connectors |
 
 ## Connector schema
 
 | Field | Type | Description |
 |---|---|---|
-| `id` | string | Unique connector identifier within the charge point |
-| `standard` | string | `CCS2` &#124; `CHADEMO` &#124; `TYPE_2` &#124; `J1772` &#124; `TESLA_S` &#124; `NACS` |
-| `power_kw` | number | Maximum power output in kilowatts |
-| `format` | string | `CABLE` &#124; `SOCKET` |
-| `tariff_id` | string | Tariff that applies to this connector; use to fetch pricing via [`/dp/v1/tariffs/{id}`](/ev-charging/distribution-partners/tariffs) |
+| `id` | string | Connector ID within the charge point |
+| `standard` | string &#124; null | `CCS2` &#124; `CCS1` &#124; `TYPE2` &#124; `TYPE1` &#124; `CHADEMO` &#124; `GBT`; another OCPI connector type passes through as the CPO sends it |
+| `power_kw` | number &#124; null | Maximum power in kilowatts |
+| `tariff_id` | string &#124; null | The tariff a session started on this connector would use; fetch it via [`/dp/v1/tariffs/{id}`](/ev-charging/distribution-partners/tariffs) |

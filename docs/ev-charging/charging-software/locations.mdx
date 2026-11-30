@@ -30,6 +30,37 @@ narrowest PATCH path so you don't push entire Location objects unnecessarily.
 - `time_zone` (IANA, e.g. `America/Mexico_City`)
 - At least one EVSE, with at least one connector
 
+## Opening hours
+
+Opening hours are optional. To show them to drivers, send `opening_times` (and,
+if it applies, `charging_when_closed`) in the Location you PUT, or PATCH them
+later. They follow the OCPI 2.2.1 `Hours` object:
+
+```json
+"opening_times": {
+  "twentyfourseven": false,
+  "regular_hours": [
+    { "weekday": 1, "period_begin": "07:00", "period_end": "22:00" },
+    { "weekday": 6, "period_begin": "09:00", "period_end": "14:00" }
+  ],
+  "exceptional_closings": [
+    { "period_begin": "2026-12-24T06:00:00Z", "period_end": "2026-12-26T06:00:00Z" }
+  ]
+},
+"charging_when_closed": true
+```
+
+- `weekday` goes from 1 (Monday) to 7 (Sunday); `period_begin` and `period_end`
+  are `HH:MM` in the location's `time_zone`. A day without an entry is closed.
+- Exceptional openings and closings are ISO 8601 in UTC; `period_end` is
+  exclusive.
+- Send `"twentyfourseven": true` for a site that never closes.
+
+The hub shows the hours on the station's page in your back office and passes
+them to the distribution partners. They are information for drivers: a session
+can still start outside them. A period that doesn't parse is dropped and logged;
+the rest of the Location is kept.
+
 ## EVSE status values
 
 | Status | Meaning |
